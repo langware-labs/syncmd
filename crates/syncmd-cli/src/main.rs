@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use owo_colors::{OwoColorize, Stream::Stdout};
-use syncmd_core::report::GroupStatus;
+use syncmd_core::report::{GroupStatus, UnconfiguredKind};
 use syncmd_core::{plan, sync, Error, Strategy, SyncOpts, SyncReport};
 
 #[derive(Parser)]
@@ -25,9 +25,10 @@ enum Cmd {
     Plan {
         #[arg(default_value = ".")]
         path: PathBuf,
-        /// Comma-separated harness formats to include (default: all). See `syncmd formats`.
-        #[arg(long, value_delimiter = ',')]
-        formats: Option<Vec<String>>,
+        /// Comma-separated sources to sync for this run (`all` for every known one).
+        /// Default: the `sources` list in syncmd.toml, else claude,agents. See `syncmd source list`.
+        #[arg(long, alias = "formats", value_delimiter = ',')]
+        sources: Option<Vec<String>>,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -37,9 +38,10 @@ enum Cmd {
     Sync {
         #[arg(default_value = ".")]
         path: PathBuf,
-        /// Comma-separated harness formats to include (default: all). See `syncmd formats`.
-        #[arg(long, value_delimiter = ',')]
-        formats: Option<Vec<String>>,
+        /// Comma-separated sources to sync for this run (`all` for every known one).
+        /// Default: the `sources` list in syncmd.toml, else claude,agents. See `syncmd source list`.
+        #[arg(long, alias = "formats", value_delimiter = ',')]
+        sources: Option<Vec<String>>,
         /// How to resolve divergence (more than one member changed).
         #[arg(long, value_enum, default_value_t = StrategyArg::Newest)]
         strategy: StrategyArg,
@@ -60,8 +62,38 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// List the known harness formats and where each one mounts.
+    /// List, add or remove the sources this repo syncs (saved in syncmd.toml).
+    Source {
+        #[command(subcommand)]
+        cmd: SourceCmd,
+    },
+    /// Same as `source list`.
     Formats,
+}
+
+#[derive(Subcommand)]
+enum SourceCmd {
+    /// Show every known source, whether it is synced here, and its files found in the repo.
+    List {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Start syncing these sources.
+    Add {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// A path inside the repository.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+    /// Stop syncing these sources. Their files stay on disk.
+    Remove {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// A path inside the repository.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Copy, Clone, ValueEnum)]
@@ -86,12 +118,12 @@ fn main() -> ExitCode {
     let (result, json) = match cli.cmd {
         Cmd::Plan {
             path,
-            formats,
+            sources,
             json,
             recursive,
         } => {
             let opts = SyncOpts {
-                formats,
+                sources,
                 recursive,
                 ..SyncOpts::default()
             };
@@ -99,7 +131,7 @@ fn main() -> ExitCode {
         }
         Cmd::Sync {
             path,
-            formats,
+            sources,
             strategy,
             dry_run,
             backup,
@@ -109,7 +141,7 @@ fn main() -> ExitCode {
             json,
         } => {
             let opts = SyncOpts {
-                formats,
+                sources,
                 strategy: Some(strategy.into()),
                 dry_run,
                 backup,
@@ -119,9 +151,13 @@ fn main() -> ExitCode {
             };
             (sync(&path, &opts), json)
         }
-        Cmd::Formats => {
-            print_formats();
-            return ExitCode::SUCCESS;
+        Cmd::Formats => return finish(print_sources(std::path::Path::new("."))),
+        Cmd::Source { cmd } => {
+            return finish(match cmd {
+                SourceCmd::List { path } => print_sources(&path),
+                SourceCmd::Add { names, path } => edit_sources(&path, &names, true),
+                SourceCmd::Remove { names, path } => edit_sources(&path, &names, false),
+            })
         }
     };
 
@@ -134,41 +170,62 @@ fn main() -> ExitCode {
             }
             ExitCode::from(report.exit_code() as u8)
         }
-        Err(e) => {
-            eprintln!("syncmd: {e}");
-            ExitCode::from(exit_code(&e) as u8)
-        }
+        Err(e) => fail(&e),
     }
 }
 
-/// List every harness label with the mounts it maps to, per asset type.
-/// Uses the repo's `syncmd.toml` when run inside one, else the built-in defaults.
-fn print_formats() {
-    let registry = syncmd_core::registry::Registry::load(std::path::Path::new("."))
-        .unwrap_or_else(|_| syncmd_core::registry::Registry::builtin_defaults());
-    for rule in &registry.rules {
+/// Print the error and exit with its code.
+fn fail(e: &Error) -> ExitCode {
+    eprintln!("syncmd: {e}");
+    ExitCode::from(e.exit_code() as u8)
+}
+
+/// Exit 0, or fail with the error.
+fn finish(result: Result<(), Error>) -> ExitCode {
+    result.map_or_else(|e| fail(&e), |()| ExitCode::SUCCESS)
+}
+
+/// One row per known source: synced here or not, where it mounts, and what was found.
+fn print_sources(path: &std::path::Path) -> Result<(), Error> {
+    for s in syncmd_core::sources(path)? {
+        let state = if s.enabled {
+            format!("{}", "synced    ".if_supports_color(Stdout, |t| t.green()))
+        } else if s.found.is_empty() {
+            format!("{}", "off       ".if_supports_color(Stdout, |t| t.dimmed()))
+        } else {
+            format!("{}", "not synced".if_supports_color(Stdout, |t| t.yellow()))
+        };
+        let found = match s.found.len() {
+            0 => String::new(),
+            n => format!("  ({n} file(s) in repo)"),
+        };
         println!(
-            "{} {}",
-            rule.group.if_supports_color(Stdout, |t| t.bold()),
-            format!("({})", rule.asset_type.as_str()).if_supports_color(Stdout, |t| t.dimmed()),
+            "{} {state}  {}{}",
+            format!("{:<14}", s.name).if_supports_color(Stdout, |t| t.cyan()),
+            s.patterns.join(", "),
+            found.if_supports_color(Stdout, |t| t.dimmed()),
         );
-        for m in &rule.mounts {
-            println!(
-                "    {} {}",
-                format!("{:<14}", m.harness).if_supports_color(Stdout, |t| t.cyan()),
-                m.pattern
-            );
-        }
     }
     println!(
         "\n{}",
-        "Pass --formats=<a,b,c> to plan/sync to restrict to a subset (default: all)."
+        "Change the list with `syncmd source add|remove <name>`; override one run with --sources=<a,b>."
             .if_supports_color(Stdout, |t| t.dimmed())
     );
+    Ok(())
 }
 
-fn exit_code(e: &Error) -> i32 {
-    e.exit_code()
+/// `source add` / `source remove`: save the new list to syncmd.toml and print it.
+fn edit_sources(path: &std::path::Path, names: &[String], add: bool) -> Result<(), Error> {
+    let sources = if add {
+        syncmd_core::add_sources(path, names)?
+    } else {
+        syncmd_core::remove_sources(path, names)?
+    };
+    println!("syncmd.toml: sources = [{}]", sources.join(", "));
+    if !add {
+        println!("Files already written for the removed sources are left on disk.");
+    }
+    Ok(())
 }
 
 fn print_human(report: &SyncReport) {
@@ -178,6 +235,7 @@ fn print_human(report: &SyncReport) {
             "No syncmd groups found under the given path."
                 .if_supports_color(Stdout, |t| t.dimmed())
         );
+        print_unconfigured(report);
         return;
     }
     for g in &report.groups {
@@ -223,6 +281,40 @@ fn print_human(report: &SyncReport) {
         }
     }
     print_summary(report);
+    print_unconfigured(report);
+}
+
+/// Warn about sources that have files here but are not synced, with the command to add them.
+fn print_unconfigured(report: &SyncReport) {
+    if report.unconfigured.is_empty() {
+        return;
+    }
+    println!(
+        "\n{}",
+        format!(
+            "warning: {} source(s) have files here but are not synced",
+            report.unconfigured.len()
+        )
+        .if_supports_color(Stdout, |t| t.yellow())
+    );
+    for u in &report.unconfigured {
+        let (what, why) = match u.kind {
+            UnconfiguredKind::UnsyncedCopy => {
+                let more = match u.paths.len() {
+                    1 => String::new(),
+                    n => format!(" (+{} more)", n - 1),
+                };
+                (format!("{}{more}", u.paths[0]), "copy will go stale")
+            }
+            UnconfiguredKind::NoTarget => (
+                format!("{} (no sync target)", u.paths[0]),
+                "tool gets no instructions",
+            ),
+        };
+        println!("  {:<14} {what}  — {why}", u.source);
+    }
+    let names: Vec<&str> = report.unconfigured.iter().map(|u| u.source.as_str()).collect();
+    println!("  add them:  syncmd source add {}", names.join(" "));
 }
 
 fn colored_status(s: GroupStatus) -> String {

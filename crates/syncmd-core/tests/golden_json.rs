@@ -135,12 +135,14 @@ fn sync_report_shape() {
             propagated: 1,
             ..Default::default()
         },
+        unconfigured: vec![],
     };
     let json = serde_json::to_string(&report).unwrap();
     assert!(json.contains("\"type\":\"sync_report\""));
     // top-level null id omitted; empty overridden omitted; null note omitted.
     assert!(!json.contains("\"note\""));
     assert!(!json.contains("\"overridden\""));
+    assert!(!json.contains("\"unconfigured\""));
     // round-trips.
     let back: SyncReport = serde_json::from_str(&json).unwrap();
     assert_eq!(back, report);

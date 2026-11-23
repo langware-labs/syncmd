@@ -30,4 +30,5 @@ tempfile = "3"
 globset = "0.4"
 ignore = "0.4"
 toml = "0.8"
+toml_edit = "0.22"
 gix = { version = "0.66", default-features = false, features = ["max-performance-safe", "blob-diff", "revision"] }

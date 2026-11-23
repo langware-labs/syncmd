@@ -56,7 +56,7 @@ def test_sync_writes_and_exit_code_zero():
     with tempfile.TemporaryDirectory() as tmp:
         _make_repo(tmp)
         r = syncmd.sync(tmp, strategy="newest")
-        assert r.summary.written == 4
+        assert r.summary.written == 1  # default sources: claude + agents
         assert r.exit_code() == 0
         assert os.path.exists(os.path.join(tmp, "AGENTS.md"))
         with open(os.path.join(tmp, "AGENTS.md")) as f:

@@ -3,8 +3,10 @@
 //! This is the only module that reads both the filesystem (to enumerate templated `{name}`
 //! members) and git (via [`GitBackend`]). Its output feeds the pure [`crate::plan`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use crate::report::{UnconfiguredKind, UnconfiguredSource};
 
 use crate::error::Result;
 use crate::git::{GitBackend, RepoHandle};
@@ -23,29 +25,105 @@ pub struct DiscoveredGroup {
     pub strategy: Strategy,
 }
 
-/// Discover every in-scope group for `requested` (a file or dir inside `repo`).
+/// Discover every group of `registry` that is in `scope`.
 pub fn discover(
     git: &dyn GitBackend,
     registry: &Registry,
     repo: &RepoHandle,
-    requested: &Path,
+    scope: &Scope,
+    files: &BTreeSet<String>,
 ) -> Result<Vec<DiscoveredGroup>> {
-    let workdir = repo.workdir.clone();
-    let files = list_repo_files(&workdir);
-    let scope = Scope::new(&workdir, requested);
+    scoped_groups(registry, files, scope)
+        .map(|(rule, asset_name, mounts)| build_group(git, repo, rule, &asset_name, &mounts))
+        .collect()
+}
 
-    let mut out = Vec::new();
-    for rule in &registry.rules {
-        for (asset_name, mounts) in expand_rule(rule, &files) {
-            // Path scoping: keep the group iff any mount intersects the requested path.
-            if !scope.matches(mounts.iter().map(|(_, p)| p.as_str())) {
-                continue;
+/// Every concrete group of `registry` with at least one member inside `scope`.
+fn scoped_groups<'a>(
+    registry: &'a Registry,
+    files: &'a BTreeSet<String>,
+    scope: &'a Scope,
+) -> impl Iterator<Item = (&'a Rule, String, Members)> + 'a {
+    registry.rules.iter().flat_map(move |rule| {
+        expand_rule(rule, files)
+            .into_iter()
+            .filter(|(_, members)| scope.matches(members.iter().map(|(_, p)| p.as_str())))
+            .map(move |(name, members)| (rule, name, members))
+    })
+}
+
+/// The sync targets that exist on disk, per source, for every group of `catalog` in `scope`.
+pub fn present_targets(
+    catalog: &Registry,
+    files: &BTreeSet<String>,
+    scope: &Scope,
+) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (_, _, members) in scoped_groups(catalog, files, scope) {
+        for (harness, path) in members {
+            if files.contains(&path) {
+                out.entry(harness).or_default().push(path);
             }
-            let group = build_group(git, repo, rule, &asset_name, &mounts)?;
-            out.push(group);
         }
     }
-    Ok(out)
+    out
+}
+
+/// Sources of `catalog` that have files in the repo but are not in `enabled`.
+///
+/// A source is reported when one of its sync targets exists (`unsynced_copy`), or — on a
+/// repo-root run — when its own dot-folder holds files but no sync target (`no_target`).
+pub fn unconfigured(
+    catalog: &Registry,
+    enabled: &[String],
+    files: &BTreeSet<String>,
+    scope: &Scope,
+) -> Vec<UnconfiguredSource> {
+    let mut found: BTreeMap<String, UnconfiguredSource> = present_targets(catalog, files, scope)
+        .into_iter()
+        .filter(|(source, _)| !enabled.contains(source))
+        .map(|(source, paths)| {
+            let kind = UnconfiguredKind::UnsyncedCopy;
+            (source.clone(), UnconfiguredSource { source, kind, paths })
+        })
+        .collect();
+
+    if scope.is_root {
+        // Each dot-folder and the source it belongs to. A folder an enabled source writes
+        // into is not evidence of another tool.
+        let mut folders: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+        for m in catalog.rules.iter().flat_map(|r| r.mounts.iter()) {
+            let Some(folder) = own_folder(&m.pattern) else {
+                continue;
+            };
+            if enabled.contains(&m.harness) {
+                folders.insert(folder, None);
+            } else {
+                folders.entry(folder).or_insert(Some(m.harness.as_str()));
+            }
+        }
+        for (folder, source) in folders {
+            let Some(source) = source else { continue };
+            let prefix = format!("{folder}/");
+            let has_files = files
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|f| f.starts_with(&prefix));
+            if has_files && !found.contains_key(source) {
+                let kind = UnconfiguredKind::NoTarget;
+                let entry = UnconfiguredSource { source: source.to_string(), kind, paths: vec![prefix] };
+                found.insert(source.to_string(), entry);
+            }
+        }
+    }
+    found.into_values().collect()
+}
+
+/// The dot-folder a mount pattern lives under (`.cursor/rules/x.mdc` → `.cursor`), if any.
+/// `.github` is not a tool's own folder: every GitHub repository has one.
+fn own_folder(pattern: &str) -> Option<&str> {
+    let (first, _) = pattern.split_once('/')?;
+    (first.starts_with('.') && first != ".github").then_some(first)
 }
 
 /// A concrete (harness, repo-relative-path) member set for one group.
@@ -232,7 +310,7 @@ fn compute_baseline(
 }
 
 /// Path-scope filter: which groups are in scope for the requested path.
-struct Scope {
+pub struct Scope {
     /// Repo-relative form of the requested path (`""` for the repo root).
     rel: String,
     is_dir: bool,
@@ -240,7 +318,7 @@ struct Scope {
 }
 
 impl Scope {
-    fn new(workdir: &Path, requested: &Path) -> Scope {
+    pub fn new(workdir: &Path, requested: &Path) -> Scope {
         let canon = requested
             .canonicalize()
             .unwrap_or_else(|_| requested.to_path_buf());
@@ -270,7 +348,7 @@ impl Scope {
 
 /// Enumerate repo-relative file paths under `workdir`, skipping `.git` and syncmd backups.
 /// Dotfiles/dirs (e.g. `.claude`, `.github`) ARE traversed.
-fn list_repo_files(workdir: &Path) -> BTreeSet<String> {
+pub fn list_repo_files(workdir: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let walker = ignore::WalkBuilder::new(workdir)
         .hidden(false) // include .claude, .github, etc.

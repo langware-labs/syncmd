@@ -11,6 +11,14 @@ fn opts() -> SyncOpts {
     SyncOpts::default()
 }
 
+/// Every known source, not just the default claude + agents.
+fn all() -> SyncOpts {
+    SyncOpts {
+        sources: Some(vec!["all".into()]),
+        ..opts()
+    }
+}
+
 // ---- Instructions (fixed-name file group) ----
 
 #[test]
@@ -26,7 +34,7 @@ fn in_sync_is_noop() {
     // Restrict to the five formats written above; the full registry would
     // create the remaining mounts and report Propagated instead.
     let o = SyncOpts {
-        formats: Some(
+        sources: Some(
             ["agents", "claude", "copilot", "cursor", "gemini"]
                 .map(String::from)
                 .to_vec(),
@@ -47,7 +55,7 @@ fn formats_filter_limits_mounts_and_rejects_unknown() {
 
     // Only claude+agents: exactly one file is created, none of the other 17.
     let o = SyncOpts {
-        formats: Some(vec!["claude".into(), "agents".into()]),
+        sources: Some(vec!["claude".into(), "agents".into()]),
         ..opts()
     };
     let report = sync(f.path(), &o).unwrap();
@@ -60,7 +68,7 @@ fn formats_filter_limits_mounts_and_rejects_unknown() {
 
     // Unknown labels are a config error.
     let bad = SyncOpts {
-        formats: Some(vec!["claude".into(), "notreal".into()]),
+        sources: Some(vec!["claude".into(), "notreal".into()]),
         ..opts()
     };
     assert!(sync(f.path(), &bad).is_err());
@@ -72,7 +80,7 @@ fn bootstrap_creates_missing_members() {
     f.write("CLAUDE.md", "seed content\n");
     f.commit("only claude");
 
-    let report = sync(f.path(), &opts()).unwrap();
+    let report = sync(f.path(), &all()).unwrap();
     let g = group(&report, "instructions");
     assert_eq!(g.status, GroupStatus::Propagated);
     assert_eq!(g.winner_path.as_deref(), Some("CLAUDE.md"));
@@ -251,7 +259,7 @@ fn skill_folder_bootstrap_across_roots() {
     f.write(".claude/skills/foo/SKILL.md", "skill body\n");
     f.commit("only claude skill");
 
-    let report = sync(f.path(), &opts()).unwrap();
+    let report = sync(f.path(), &all()).unwrap();
     let g = group(&report, "foo");
     assert_eq!(g.status, GroupStatus::Propagated);
     assert!(f.exists(".agents/skills/foo/SKILL.md"));
@@ -295,11 +303,83 @@ fn skill_name_dir_expands_to_all_roots() {
     f.commit("init");
 
     // Target only the .claude copy's directory; group must still cover all roots (P6).
-    let report = sync(&f.abs(".claude/skills/foo"), &opts()).unwrap();
+    let report = sync(&f.abs(".claude/skills/foo"), &all()).unwrap();
     let g = group(&report, "foo");
     assert!(f.exists(".agents/skills/foo/SKILL.md"));
     assert!(f.exists(".github/skills/foo/SKILL.md"));
     let _ = g;
+}
+
+// ---- Sources ----
+
+#[test]
+fn default_sources_are_claude_and_agents() {
+    let mut f = RepoFixture::new();
+    f.write("CLAUDE.md", "seed\n");
+    f.commit("only claude");
+
+    let report = sync(f.path(), &opts()).unwrap();
+    assert!(f.exists("AGENTS.md"));
+    assert!(!f.exists("GEMINI.md"));
+    assert!(!f.exists(".cursorrules"));
+    // Nothing else is in the repo, so there is nothing to warn about.
+    assert!(report.unconfigured.is_empty());
+}
+
+#[test]
+fn toml_sources_enable_a_source_and_the_flag_overrides_them() {
+    let mut f = RepoFixture::new();
+    f.write("CLAUDE.md", "seed\n")
+        .write("syncmd.toml", "sources = [\"claude\", \"agents\", \"cursor\"]\n");
+    f.commit("init");
+
+    // The flag wins over the file.
+    let flag = SyncOpts {
+        sources: Some(vec!["claude".into(), "agents".into()]),
+        ..opts()
+    };
+    let report = plan(f.path(), &flag).unwrap();
+    assert!(!has_action(group(&report, "instructions"), ".cursorrules", "create"));
+
+    // A file with only `sources` keeps the built-in rules.
+    sync(f.path(), &opts()).unwrap();
+    assert_eq!(f.read(".cursorrules"), "seed\n");
+    assert!(!f.exists("GEMINI.md"));
+}
+
+#[test]
+fn sources_with_files_but_not_enabled_are_reported() {
+    use syncmd_core::UnconfiguredKind::{NoTarget, UnsyncedCopy};
+
+    let mut f = RepoFixture::new();
+    f.write("CLAUDE.md", "x\n")
+        .write("AGENTS.md", "x\n")
+        .write(".cursorrules", "old\n")
+        .write(".github/skills/foo/SKILL.md", "skill\n")
+        .write(".kiro/specs/a.md", "spec\n");
+    f.commit("init");
+
+    let found = |path: &std::path::Path| -> Vec<(String, syncmd_core::UnconfiguredKind, Vec<String>)> {
+        plan(path, &opts())
+            .unwrap()
+            .unconfigured
+            .into_iter()
+            .map(|u| (u.source, u.kind, u.paths))
+            .collect()
+    };
+    assert_eq!(
+        found(f.path()),
+        vec![
+            ("cursor".into(), UnsyncedCopy, vec![".cursorrules".into()]),
+            ("github".into(), UnsyncedCopy, vec![".github/skills/foo/SKILL.md".into()]),
+            ("kiro".into(), NoTarget, vec![".kiro/".into()]),
+        ]
+    );
+    // A path-scoped run reports only the groups in scope.
+    assert_eq!(
+        found(&f.abs("CLAUDE.md")),
+        vec![("cursor".into(), UnsyncedCopy, vec![".cursorrules".into()])]
+    );
 }
 
 // ---- Preconditions ----

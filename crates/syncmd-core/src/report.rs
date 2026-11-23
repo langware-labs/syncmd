@@ -71,6 +71,25 @@ pub struct Summary {
     pub written: usize,
 }
 
+/// Why a source that is not enabled is reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnconfiguredKind {
+    /// One of its sync targets exists; nothing updates it, so it goes stale.
+    UnsyncedCopy,
+    /// Its own folder holds files but none of its sync targets exists.
+    NoTarget,
+}
+
+/// A source with files in the repo that this run does not sync.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnconfiguredSource {
+    pub source: String,
+    pub kind: UnconfiguredKind,
+    /// The sync targets found (`unsynced_copy`) or the source's folder (`no_target`).
+    pub paths: Vec<String>,
+}
+
 /// The top-level structured result returned by [`crate::plan`] and [`crate::sync`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
@@ -81,6 +100,9 @@ pub struct SyncReport {
     pub root: String,
     pub groups: Vec<GroupReport>,
     pub summary: Summary,
+    /// Sources that have files in the repo but are not enabled. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unconfigured: Vec<UnconfiguredSource>,
 }
 
 impl SyncReport {
@@ -91,6 +113,7 @@ impl SyncReport {
             root: root.into(),
             groups: Vec::new(),
             summary: Summary::default(),
+            unconfigured: Vec::new(),
         }
     }
 

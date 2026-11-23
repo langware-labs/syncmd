@@ -48,10 +48,24 @@ impl Rule {
     }
 }
 
+/// The config file read from the repo root.
+pub const CONFIG_FILE: &str = "syncmd.toml";
+
+/// Sources enabled when neither the command line nor `syncmd.toml` names any: Claude Code and
+/// the `AGENTS.md` / `.agents` standard.
+pub const DEFAULT_SOURCES: &[&str] = &["claude", "agents"];
+
+/// Keyword that enables every source the registry knows.
+pub const ALL_SOURCES: &str = "all";
+
 /// The full registry.
 #[derive(Debug, Clone)]
 pub struct Registry {
     pub rules: Vec<Rule>,
+    /// The sources this repo syncs: the `sources` list in `syncmd.toml`, else
+    /// [`DEFAULT_SOURCES`] for the built-in rules, else every source the repo's own
+    /// `[[rule]]` blocks name.
+    pub sources: Vec<String>,
 }
 
 impl Registry {
@@ -62,6 +76,7 @@ impl Registry {
             pattern: p.into(),
         };
         Registry {
+            sources: DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect(),
             rules: vec![
                 Rule {
                     group: "instructions".into(),
@@ -137,33 +152,60 @@ impl Registry {
         labels
     }
 
-    /// Restrict the registry to the given harness labels (case-insensitive).
-    ///
-    /// Unknown labels are an error listing the known set. Rules left with no
-    /// mounts are dropped; rules left with a single mount are kept (they plan
-    /// as no-ops, which keeps reporting consistent).
-    pub fn filtered(mut self, formats: &[String]) -> Result<Registry> {
+    /// Normalise source names (trim, lowercase, de-duplicate) and reject unknown ones with an
+    /// error listing the known set. The keyword [`ALL_SOURCES`] stands for every known source.
+    pub fn validate_sources(&self, names: &[String]) -> Result<Vec<String>> {
         let known = self.known_harnesses();
-        let wanted: Vec<String> = formats.iter().map(|f| f.trim().to_lowercase()).collect();
-        for w in &wanted {
-            if !known.iter().any(|k| k.eq_ignore_ascii_case(w)) {
+        let mut out: Vec<String> = Vec::new();
+        for name in names {
+            let n = name.trim().to_lowercase();
+            if n == ALL_SOURCES {
+                return Ok(known);
+            }
+            if !known.contains(&n) {
                 return Err(Error::BadConfig(format!(
-                    "unknown format '{w}' — known formats: {}",
+                    "unknown source '{n}' — known sources: {}",
                     known.join(", ")
                 )));
             }
+            if !out.contains(&n) {
+                out.push(n);
+            }
         }
-        for rule in &mut self.rules {
-            rule.mounts
-                .retain(|m| wanted.iter().any(|w| m.harness.eq_ignore_ascii_case(w)));
+        Ok(out)
+    }
+
+    /// The sources a run syncs: `flag` (`--sources`) when given, else [`Registry::sources`].
+    pub fn enabled_sources(&self, flag: Option<&[String]>) -> Result<Vec<String>> {
+        self.validate_sources(flag.unwrap_or(&self.sources))
+    }
+
+    /// A copy restricted to `sources` (names as returned by [`Registry::enabled_sources`]).
+    ///
+    /// Rules left with no mounts are dropped; rules left with a single mount are kept (they
+    /// plan as no-ops, which keeps reporting consistent).
+    pub fn filtered(&self, sources: &[String]) -> Registry {
+        let mut out = self.clone();
+        for rule in &mut out.rules {
+            rule.mounts.retain(|m| sources.contains(&m.harness));
         }
-        self.rules.retain(|r| !r.mounts.is_empty());
-        Ok(self)
+        out.rules.retain(|r| !r.mounts.is_empty());
+        out
+    }
+
+    /// Every mount pattern of one source, across rules.
+    pub fn patterns_for(&self, source: &str) -> Vec<String> {
+        self.rules
+            .iter()
+            .flat_map(|r| r.mounts.iter())
+            .filter(|m| m.harness == source)
+            .map(|m| m.pattern.clone())
+            .collect()
     }
 
     /// Load `syncmd.toml` from `repo_root` if present, else the built-in defaults.
     pub fn load(repo_root: &Path) -> Result<Registry> {
-        let path = repo_root.join("syncmd.toml");
+        let path = repo_root.join(CONFIG_FILE);
         if !path.exists() {
             return Ok(Registry::builtin_defaults());
         }
@@ -174,10 +216,43 @@ impl Registry {
     }
 }
 
+/// Add `names` to (or, with `add = false`, remove them from) the sources this repo syncs, and
+/// save the list to `syncmd.toml`. Removing leaves files already on disk alone. Returns the
+/// saved list.
+pub fn edit_sources(repo_root: &Path, names: &[String], add: bool) -> Result<Vec<String>> {
+    let registry = Registry::load(repo_root)?;
+    let names = registry.validate_sources(names)?;
+    let mut sources = registry.enabled_sources(None)?;
+    sources.retain(|s| !names.contains(s));
+    if add {
+        sources.extend(names);
+    }
+    write_sources(repo_root, &sources)?;
+    Ok(sources)
+}
+
+/// Set the top-level `sources` key of `syncmd.toml`, creating the file when missing and
+/// keeping everything else in it (rules, comments) as written.
+fn write_sources(repo_root: &Path, sources: &[String]) -> Result<()> {
+    let path = repo_root.join(CONFIG_FILE);
+    let text = if path.exists() {
+        std::fs::read_to_string(&path)?
+    } else {
+        String::new()
+    };
+    let mut doc: toml_edit::DocumentMut =
+        text.parse().map_err(|e: toml_edit::TomlError| Error::BadConfig(e.to_string()))?;
+    let list: toml_edit::Array = sources.iter().map(String::as_str).collect();
+    doc["sources"] = toml_edit::value(list);
+    crate::execute::atomic_write(&path, doc.to_string().as_bytes())
+}
+
 // ---- syncmd.toml deserialization ----
 
 #[derive(Debug, Deserialize)]
 struct RegistryFile {
+    #[serde(default)]
+    sources: Option<Vec<String>>,
     #[serde(default)]
     rule: Vec<RuleFile>,
 }
@@ -205,6 +280,14 @@ fn default_strategy() -> String {
 
 impl RegistryFile {
     fn into_registry(self) -> Result<Registry> {
+        // A file with no `[[rule]]` blocks (e.g. only `sources`) keeps the built-in rules.
+        if self.rule.is_empty() {
+            let mut registry = Registry::builtin_defaults();
+            if let Some(sources) = self.sources {
+                registry.sources = sources;
+            }
+            return Ok(registry);
+        }
         let mut rules = Vec::new();
         for r in self.rule {
             rules.push(Rule {
@@ -216,13 +299,19 @@ impl RegistryFile {
                     .mounts
                     .into_iter()
                     .map(|m| MountRule {
-                        harness: m.harness,
+                        harness: m.harness.to_lowercase(),
                         pattern: m.pattern,
                     })
                     .collect(),
             });
         }
-        Ok(Registry { rules })
+        let mut registry = Registry {
+            rules,
+            sources: Vec::new(),
+        };
+        // A repo that writes its own rules and no list syncs every source they name.
+        registry.sources = self.sources.unwrap_or_else(|| registry.known_harnesses());
+        Ok(registry)
     }
 }
 

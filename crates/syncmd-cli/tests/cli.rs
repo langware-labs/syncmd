@@ -123,3 +123,77 @@ fn json_output_is_flow_sdk_shaped() {
     // plan writes nothing.
     assert!(!dir.path().join("AGENTS.md").exists());
 }
+
+/// Run `syncmd <args>` in `dir` and return the assertion handle.
+fn syncmd(dir: &TempDir, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("syncmd")
+        .unwrap()
+        .args(args)
+        .current_dir(dir.path())
+        .assert()
+}
+
+#[test]
+fn plan_warns_until_the_source_is_added() {
+    let dir = repo();
+    write(&dir, "CLAUDE.md", "x\n");
+    write(&dir, "AGENTS.md", "x\n");
+    write(&dir, ".cursorrules", "old\n");
+    commit(&dir, "init");
+    let warning = || {
+        predicate::str::contains("warning: 1 source(s)")
+            .and(predicate::str::contains("syncmd source add cursor"))
+    };
+
+    syncmd(&dir, &["plan", "."]).success().stdout(warning());
+
+    // Adding twice saves the same list.
+    for _ in 0..2 {
+        syncmd(&dir, &["source", "add", "cursor"]).success();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("syncmd.toml")).unwrap(),
+            "sources = [\"claude\", \"agents\", \"cursor\"]\n"
+        );
+    }
+    syncmd(&dir, &["plan", "."])
+        .success()
+        .stdout(predicate::str::contains("warning").not());
+
+    syncmd(&dir, &["source", "remove", "cursor"]).success();
+    syncmd(&dir, &["plan", "."]).success().stdout(warning());
+
+    syncmd(&dir, &["source", "add", "nope"])
+        .code(2)
+        .stderr(predicate::str::contains("unknown source 'nope'"));
+}
+
+#[test]
+fn source_remove_keeps_the_rules_and_comments_in_the_file() {
+    let dir = repo();
+    write(&dir, "CLAUDE.md", "x\n");
+    write(
+        &dir,
+        "syncmd.toml",
+        r#"# keep me
+[[rule]]
+group = "instructions"
+type = "claude_md"
+layout = "file"
+mounts = [
+  { harness = "claude", pattern = "CLAUDE.md" },
+  { harness = "agents", pattern = "AGENTS.md" },
+  { harness = "cursor", pattern = ".cursorrules" },
+]
+"#,
+    );
+    commit(&dir, "init");
+
+    syncmd(&dir, &["source", "remove", "cursor"]).success();
+    let text = std::fs::read_to_string(dir.path().join("syncmd.toml")).unwrap();
+    assert!(text.contains("# keep me") && text.contains("[[rule]]"), "{text}");
+
+    // The file still loads, and cursor is no longer a target.
+    syncmd(&dir, &["sync", "."]).success();
+    assert!(dir.path().join("AGENTS.md").exists());
+    assert!(!dir.path().join(".cursorrules").exists());
+}

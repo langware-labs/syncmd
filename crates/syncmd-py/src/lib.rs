@@ -179,10 +179,16 @@ impl PySyncReport {
 
 /// Discover + plan only. Writes nothing.
 #[pyfunction]
-#[pyo3(signature = (path, *, formats = None, recursive = false))]
-fn plan(path: &str, formats: Option<Vec<String>>, recursive: bool) -> PyResult<PySyncReport> {
+#[pyo3(signature = (path, *, sources = None, formats = None, recursive = false))]
+fn plan(
+    path: &str,
+    sources: Option<Vec<String>>,
+    formats: Option<Vec<String>>,
+    recursive: bool,
+) -> PyResult<PySyncReport> {
     let opts = SyncOpts {
-        formats,
+        // `formats` is the older name of `sources`.
+        sources: sources.or(formats),
         recursive,
         ..SyncOpts::default()
     };
@@ -193,12 +199,13 @@ fn plan(path: &str, formats: Option<Vec<String>>, recursive: bool) -> PyResult<P
 /// Discover + plan + execute. Honors `dry_run`.
 #[pyfunction]
 #[pyo3(signature = (
-    path, *, formats = None, strategy = "newest", dry_run = false, backup = true,
+    path, *, sources = None, formats = None, strategy = "newest", dry_run = false, backup = true,
     create_missing = true, allow_delete = false, recursive = false
 ))]
 #[allow(clippy::too_many_arguments)]
 fn sync(
     path: &str,
+    sources: Option<Vec<String>>,
     formats: Option<Vec<String>>,
     strategy: &str,
     dry_run: bool,
@@ -208,7 +215,7 @@ fn sync(
     recursive: bool,
 ) -> PyResult<PySyncReport> {
     let opts = SyncOpts {
-        formats,
+        sources: sources.or(formats),
         strategy: Some(parse_strategy(strategy)?),
         dry_run,
         backup,

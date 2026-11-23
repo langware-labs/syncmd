@@ -111,6 +111,12 @@ Registry properties:
 * Built-in defaults cover the instruction group above. Skills and others are
   opt-in in v1.
 
+* **Sources.** Each harness label in a rule is a *source*. A run syncs only the enabled
+  sources: `--sources` on the command, else the `sources` list in `syncmd.toml`
+  (edited by `syncmd source add|remove`), else `claude` + `agents`. A source that is
+  not enabled but has files in the repo is listed in the report's `unconfigured`
+  field and printed as a warning with the command that adds it.
+
 ## 4. CLI / API contract
 
 ```

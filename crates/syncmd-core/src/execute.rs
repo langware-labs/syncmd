@@ -77,7 +77,7 @@ fn backup(path: &Path) -> Result<()> {
 
 /// Write `bytes` to `path` atomically: temp file in the same directory, then rename. Parent
 /// directories are created as needed.
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

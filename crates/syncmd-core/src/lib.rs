@@ -19,23 +19,26 @@ pub mod plan;
 pub mod registry;
 pub mod report;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use error::{Error, Result};
 pub use model::{
     Action, Asset, AssetMount, AssetType, Baseline, Decision, DecisionKind, MountState, Oid,
     PlanOpts, Strategy, WinnerReason,
 };
-pub use report::{GroupReport, GroupStatus, MountReport, SyncReport};
+pub use report::{
+    GroupReport, GroupStatus, MountReport, SyncReport, UnconfiguredKind, UnconfiguredSource,
+};
 
 use crate::git::GitBackend;
 
 /// Options for [`plan`] / [`sync`], mirroring the actionable CLI flags.
 #[derive(Debug, Clone)]
 pub struct SyncOpts {
-    /// Restrict syncing to these harness labels (e.g. `claude`, `cursor`).
-    /// `None` (the default) syncs every format in the registry.
-    pub formats: Option<Vec<String>>,
+    /// Sync exactly these sources (e.g. `claude`, `cursor`; `all` for every known one).
+    /// `None` (the default) uses the `sources` list in `syncmd.toml`, else
+    /// [`registry::DEFAULT_SOURCES`].
+    pub sources: Option<Vec<String>>,
     /// Override the per-rule strategy for every group.
     pub strategy: Option<Strategy>,
     /// Compute everything but write nothing (also the semantics of [`plan`]).
@@ -53,7 +56,7 @@ pub struct SyncOpts {
 impl Default for SyncOpts {
     fn default() -> Self {
         SyncOpts {
-            formats: None,
+            sources: None,
             strategy: None,
             dry_run: false,
             backup: true,
@@ -85,18 +88,12 @@ pub fn run(
     opts: &SyncOpts,
     write: bool,
 ) -> Result<SyncReport> {
-    if !path.exists() {
-        return Err(Error::BadPath(path.to_path_buf()));
-    }
-    let repo = git
-        .discover_repo(path)?
-        .ok_or_else(|| Error::NotARepo(path.to_path_buf()))?;
-
-    let mut registry = registry::Registry::load(&repo.workdir)?;
-    if let Some(formats) = &opts.formats {
-        registry = registry.filtered(formats)?;
-    }
-    let groups = discovery::discover(git, &registry, &repo, path)?;
+    let repo = open_repo(git, path)?;
+    let catalog = registry::Registry::load(&repo.workdir)?;
+    let enabled = catalog.enabled_sources(opts.sources.as_deref())?;
+    let files = discovery::list_repo_files(&repo.workdir);
+    let scope = discovery::Scope::new(&repo.workdir, path);
+    let groups = discovery::discover(git, &catalog.filtered(&enabled), &repo, &scope, &files)?;
 
     let apply = write && !opts.dry_run;
     let mut report = SyncReport::new(repo.workdir.to_string_lossy().to_string());
@@ -129,8 +126,65 @@ pub fn run(
         report.groups.push(gr);
     }
 
+    report.unconfigured = discovery::unconfigured(&catalog, &enabled, &files, &scope);
     report.finalize();
     Ok(report)
+}
+
+/// The git repository containing `path`.
+fn open_repo(git: &dyn GitBackend, path: &Path) -> Result<git::RepoHandle> {
+    if !path.exists() {
+        return Err(Error::BadPath(path.to_path_buf()));
+    }
+    git.discover_repo(path)?
+        .ok_or_else(|| Error::NotARepo(path.to_path_buf()))
+}
+
+/// The working-tree root of the git repository containing `path`.
+fn repo_root(path: &Path) -> Result<PathBuf> {
+    Ok(open_repo(&git::gix_backend::GixBackend::new(), path)?.workdir)
+}
+
+/// Start syncing `names` in the repository containing `path` (saved in `syncmd.toml`).
+/// Returns the saved list.
+pub fn add_sources(path: &Path, names: &[String]) -> Result<Vec<String>> {
+    registry::edit_sources(&repo_root(path)?, names, true)
+}
+
+/// Stop syncing `names` in the repository containing `path`. Their files stay on disk.
+/// Returns the saved list.
+pub fn remove_sources(path: &Path, names: &[String]) -> Result<Vec<String>> {
+    registry::edit_sources(&repo_root(path)?, names, false)
+}
+
+/// One known source: whether this repo syncs it, where it mounts, and which of its sync
+/// targets exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceInfo {
+    pub name: String,
+    pub enabled: bool,
+    pub patterns: Vec<String>,
+    pub found: Vec<String>,
+}
+
+/// Every source the repo's registry knows, for `syncmd source list`.
+pub fn sources(path: &Path) -> Result<Vec<SourceInfo>> {
+    let root = repo_root(path)?;
+    let catalog = registry::Registry::load(&root)?;
+    let enabled = catalog.enabled_sources(None)?;
+    let files = discovery::list_repo_files(&root);
+    let scope = discovery::Scope::new(&root, &root);
+    let mut found = discovery::present_targets(&catalog, &files, &scope);
+    Ok(catalog
+        .known_harnesses()
+        .into_iter()
+        .map(|name| SourceInfo {
+            enabled: enabled.contains(&name),
+            patterns: catalog.patterns_for(&name),
+            found: found.remove(&name).unwrap_or_default(),
+            name,
+        })
+        .collect())
 }
 
 fn group_note(decision: &Decision, repo: &git::RepoHandle) -> Option<String> {

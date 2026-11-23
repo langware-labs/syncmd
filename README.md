@@ -34,12 +34,28 @@ mean the same thing:
 | Augment | `.augment-guidelines` |
 | Replit | `replit.md` |
 
-Run `syncmd formats` to list every built-in harness label and its mount points. By default
-`plan`/`sync` cover **all** formats; restrict with a comma-separated list:
+Each harness is a **source**. By default `plan`/`sync` cover two: `claude` and `agents`
+(`AGENTS.md` and `.agents/`, the cross-tool standard that Codex and Copilot read). The rest are
+off until you add them:
 
 ```bash
-syncmd sync --formats=claude,agents,cursor
+syncmd source list                 # every known source: synced here or not, files found
+syncmd source add cursor gemini    # saved as  sources = [...]  in syncmd.toml
+syncmd source remove cursor        # stops syncing it; its files stay on disk
+syncmd sync --sources=all          # override for one run (`--formats` is the older name)
 ```
+
+When a source that is not synced has files in the repo, `plan` and `sync` say so and print the
+command to add it:
+
+```
+warning: 2 source(s) have files here but are not synced
+  cursor         .cursorrules  — copy will go stale
+  kiro           .kiro/ (no sync target)  — tool gets no instructions
+  add them:  syncmd source add cursor kiro
+```
+
+The same list is in the JSON report as `unconfigured` (omitted when empty).
 
 A teammate edits `CLAUDE.md`. Now `AGENTS.md`, `.cursorrules`, and the rest silently drift out
 of date — and whoever opens the repo with a *different* tool gets stale guidance. The same
@@ -153,8 +169,17 @@ syncmd sync . --allow-delete           # propagate a deletion across the group
 
 ## Configuration
 
-`syncmd` ships sensible built-in defaults (instructions, skills, agents, specs) — zero config
-needed. To extend or override, drop a `syncmd.toml` at the repo root:
+`syncmd` ships built-in rules (instructions, skills, agents, specs) — zero config needed.
+`syncmd.toml` at the repo root is optional and holds two things:
+
+```toml
+# Which sources this repo syncs (what `syncmd source add|remove` writes).
+# Without it: claude + agents.
+sources = ["claude", "agents", "cursor"]
+```
+
+and, only if you need your own groups, `[[rule]]` blocks. These **replace** the built-in rules;
+a repo that writes its own rules and no `sources` list syncs every source those rules name.
 
 ```toml
 # A fixed list of equivalent files (order = canonical preference, used only to break ties)
@@ -218,8 +243,8 @@ from flow_sdk.fs_store import FSRecord
 rec = FSRecord.from_dict(report.to_dict())
 ```
 
-`plan(path, *, recursive=False)` and
-`sync(path, *, strategy="newest", dry_run=False, backup=True, create_missing=True,
+`plan(path, *, sources=None, recursive=False)` and
+`sync(path, *, sources=None, strategy="newest", dry_run=False, backup=True, create_missing=True,
 allow_delete=False, recursive=False)` mirror the CLI exactly — the CLI and the SDK are both
 thin wrappers over the same core functions.
 
