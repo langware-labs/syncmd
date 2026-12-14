@@ -1,0 +1,362 @@
+{
+  "version": 1,
+  "id": "0f84316b-5192-40e7-894e-ec15caf218e4",
+  "name": "Welcome to syncmd",
+  "description": "A guided tour of syncmd: why multi-harness assets drift, how syncmd keeps them converged, and a hands-on run \u2014 create CLAUDE.md, sync it, and watch AGENTS.md appear.",
+  "enabled": true,
+  "auto_launch": true,
+  "config": {
+    "deadline_s": 2592000,
+    "retention_runs": 3
+  },
+  "nodes": [
+    {
+      "id": "problem",
+      "node_type": "guided_step",
+      "name": "The problem",
+      "node_data": {
+        "status_line": "Claude Code, Codex, Copilot \u2014 each reads its own copy of your instructions, skills, and agents.",
+        "present": {
+          "dock": {
+            "kind": "asset_editor",
+            "vfs": "page1.html"
+          }
+        },
+        "await": {
+          "tag": "app.page.signal",
+          "target": "next"
+        }
+      }
+    },
+    {
+      "id": "meet",
+      "node_type": "guided_step",
+      "name": "Meet syncmd",
+      "node_data": {
+        "status_line": "One logical asset, many mount points \u2014 a compiler, not a copier.",
+        "present": {
+          "dock": {
+            "kind": "asset_editor",
+            "vfs": "page2.html"
+          }
+        },
+        "await": {
+          "tag": "app.page.signal",
+          "target": "next"
+        }
+      }
+    },
+    {
+      "id": "how",
+      "node_type": "guided_step",
+      "name": "How it works",
+      "node_data": {
+        "status_line": "Group \u2192 decide latest from git history \u2192 propagate \u2192 or report a conflict.",
+        "present": {
+          "dock": {
+            "kind": "asset_editor",
+            "vfs": "page3.html"
+          }
+        },
+        "await": {
+          "tag": "app.page.signal",
+          "target": "next"
+        }
+      }
+    },
+    {
+      "id": "terminal",
+      "node_type": "guided_step",
+      "name": "Open the terminal",
+      "node_data": {
+        "status_line": "Open a terminal in this project \u2014 every command below runs here.",
+        "group": "Let's try it",
+        "present": {},
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "open_terminal:terminal",
+          "manual": true
+        },
+        "act": {
+          "kind": "open_terminal",
+          "target": "terminal"
+        }
+      }
+    },
+    {
+      "id": "write",
+      "node_type": "guided_step",
+      "name": "Write CLAUDE.md",
+      "node_data": {
+        "status_line": "Write an instruction file for ONE harness \u2014 Claude Code.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "run",
+          "target": "term",
+          "command": "cat > CLAUDE.md <<'EOF'\n# Team guidelines\n- Prefer small, reviewable changes\n- Always run the tests before pushing\nEOF"
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "run:term",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "check_claude",
+      "node_type": "guided_step",
+      "name": "Check it was created",
+      "node_data": {
+        "status_line": "ls + cat it \u2014 the step passes only if the output really shows it.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "run",
+          "target": "term",
+          "command": "ls -l CLAUDE.md && cat CLAUDE.md",
+          "contains": "Team guidelines"
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "run:term",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "verify_claude",
+      "node_type": "guided_step",
+      "name": "Verify on disk",
+      "node_data": {
+        "status_line": "Proof, not vibes: CLAUDE.md is read back from disk.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "fs_check",
+          "target": "verify_claude",
+          "path": "CLAUDE.md",
+          "contains": "Team guidelines"
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "fs_check:verify_claude",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "plan",
+      "node_type": "guided_step",
+      "name": "syncmd plan",
+      "node_data": {
+        "status_line": "Preview \u2014 the plan must name AGENTS.md as a creation target.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "run",
+          "target": "term",
+          "command": "syncmd plan .",
+          "contains": "AGENTS.md"
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "run:term",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "sync",
+      "node_type": "guided_step",
+      "name": "syncmd sync",
+      "node_data": {
+        "status_line": "Apply it \u2014 CLAUDE.md is propagated to every mount point.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "run",
+          "target": "term",
+          "command": "syncmd sync ."
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "run:term",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "validate",
+      "node_type": "guided_step",
+      "name": "Validate AGENTS.md",
+      "node_data": {
+        "status_line": "cat AGENTS.md \u2014 the output must carry the same guidance.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "run",
+          "target": "term",
+          "command": "cat AGENTS.md",
+          "contains": "Team guidelines"
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "run:term",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "verify_agents",
+      "node_type": "guided_step",
+      "name": "Verify the copy",
+      "node_data": {
+        "status_line": "Same bytes, different mount point \u2014 read back from disk.",
+        "group": "Let's try it",
+        "present": {},
+        "act": {
+          "kind": "fs_check",
+          "target": "verify_agents",
+          "path": "AGENTS.md",
+          "contains": "Team guidelines"
+        },
+        "await": {
+          "tag": "app.journey.act.done",
+          "target": "fs_check:verify_agents",
+          "manual": true
+        }
+      }
+    },
+    {
+      "id": "congrats",
+      "node_type": "guided_step",
+      "name": "You're all set",
+      "node_data": {
+        "status_line": "That's the tour \u2014 your harness files move together from here. \ud83c\udf89",
+        "present": {
+          "dock": {
+            "kind": "asset_editor",
+            "vfs": "congrats.html"
+          }
+        },
+        "await": {
+          "tag": "app.page.signal",
+          "target": "finish"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": {
+        "node": "problem",
+        "event": "done"
+      },
+      "to": {
+        "node": "meet"
+      }
+    },
+    {
+      "id": "e2",
+      "from": {
+        "node": "meet",
+        "event": "done"
+      },
+      "to": {
+        "node": "how"
+      }
+    },
+    {
+      "id": "e3",
+      "from": {
+        "node": "how",
+        "event": "done"
+      },
+      "to": {
+        "node": "terminal"
+      }
+    },
+    {
+      "id": "e4",
+      "from": {
+        "node": "terminal",
+        "event": "done"
+      },
+      "to": {
+        "node": "write"
+      }
+    },
+    {
+      "id": "e5",
+      "from": {
+        "node": "write",
+        "event": "done"
+      },
+      "to": {
+        "node": "check_claude"
+      }
+    },
+    {
+      "id": "e6",
+      "from": {
+        "node": "check_claude",
+        "event": "done"
+      },
+      "to": {
+        "node": "verify_claude"
+      }
+    },
+    {
+      "id": "e7",
+      "from": {
+        "node": "verify_claude",
+        "event": "done"
+      },
+      "to": {
+        "node": "plan"
+      }
+    },
+    {
+      "id": "e8",
+      "from": {
+        "node": "plan",
+        "event": "done"
+      },
+      "to": {
+        "node": "sync"
+      }
+    },
+    {
+      "id": "e9",
+      "from": {
+        "node": "sync",
+        "event": "done"
+      },
+      "to": {
+        "node": "validate"
+      }
+    },
+    {
+      "id": "e10",
+      "from": {
+        "node": "validate",
+        "event": "done"
+      },
+      "to": {
+        "node": "verify_agents"
+      }
+    },
+    {
+      "id": "e11",
+      "from": {
+        "node": "verify_agents",
+        "event": "done"
+      },
+      "to": {
+        "node": "congrats"
+      }
+    }
+  ]
+}
