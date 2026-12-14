@@ -133,7 +133,7 @@ jobs:
           command: build
           manylinux: auto
           target: ${{ matrix.target }}
-          args: --release --manifest-path crates/syncmd-py/Cargo.toml --interpreter 3.9 3.10 3.11 3.12 3.13 --out dist
+          args: --release --manifest-path crates/syncmd-py/Cargo.toml --out dist
 
       - uses: actions/upload-artifact@v4
         with:
