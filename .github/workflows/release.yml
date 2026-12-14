@@ -29,7 +29,7 @@ jobs:
             target: x86_64-apple-darwin
             archive: syncmd-x86_64-apple-darwin.tar.gz
             binary: syncmd
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             archive: syncmd-aarch64-apple-darwin.tar.gz
             binary: syncmd
@@ -120,7 +120,7 @@ jobs:
             target: aarch64
           - os: macos-15-intel
             target: x86_64
-          - os: macos-14
+          - os: macos-15
             target: aarch64
           - os: windows-2022
             target: x64
