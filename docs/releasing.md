@@ -1,3 +1,6 @@
+---
+id: 26ef7646-e6a9-4e50-afce-6166f7f88e66
+---
 # Releasing syncmd
 
 `syncmd` ships in three user-facing forms from one release tag:
@@ -37,7 +40,31 @@ exist before `npm publish`.
 
 * `PYPI_API_TOKEN`
 
-* `NPM_TOKEN`
+* `NPM_TOKEN` — see [npm](#npm_token)
+
+## npm
+
+Published as `@langware/syncmd` (npm org `langware`, owner `eran_langware`); npm refuses the
+bare name `syncmd` as too close to `syncso`. The installed command is still `syncmd`.
+
+### NPM_TOKEN
+
+The account uses a passkey, which `npm publish` cannot use, so CI publishes with a granular
+access token. On npmjs.com: *Access Tokens → Generate New Token → Granular Access Token*,
+name `syncmd-release`, tick *Bypass two-factor authentication*, *Read and write (publish and
+stage)* on *All packages*. Then save it unechoed:
+`pbpaste | gh secret set NPM_TOKEN -R langware-labs/syncmd`.
+
+Write tokens last 7 days by default (90 max): regenerate before each release. npm will revoke
+2FA-bypass tokens in January 2027; move to npm trusted publishing (OIDC) before then.
+
+### After publishing
+
+A new version shows as *Validating* until npm's automated review finishes (minutes); until
+then it cannot be installed. Check: `npm view @langware/syncmd@<version> version --prefer-online`.
+
+A failed `publish-npm` job alone can be retried with `gh run rerun <run-id> --failed`; it
+rebuilds the tagged commit, so a package fix needs a new version tag.
 
 ## Preflight
 
