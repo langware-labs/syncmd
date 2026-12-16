@@ -6,7 +6,7 @@
 
 * PyPI: `pip install syncmd`
 
-* npm: `npm install -g syncmd`
+* npm: `npm install -g @langware/syncmd`
 
 ## What the release workflow publishes
 

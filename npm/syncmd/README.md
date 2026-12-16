@@ -1,6 +1,6 @@
 # syncmd
 
-`npm install -g syncmd` installs the prebuilt `syncmd` CLI for your platform.
+`npm install -g @langware/syncmd` installs the prebuilt `syncmd` CLI for your platform.
 
 The package downloads release artifacts from:
 
