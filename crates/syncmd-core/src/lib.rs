@@ -186,8 +186,7 @@ pub fn delete_sources(path: &Path, names: &[String], force: bool) -> Result<Sour
     if !force {
         let mut lost = Vec::new();
         for file in &files {
-            let inside = |t: &String| file == t || (t.ends_with('/') && file.starts_with(t.as_str()));
-            if targets.iter().any(inside) && git.is_dirty(&repo, file)? {
+            if targets.iter().any(|t| discovery::in_target(t, file)) && git.is_dirty(&repo, file)? {
                 lost.push(file.clone());
             }
         }

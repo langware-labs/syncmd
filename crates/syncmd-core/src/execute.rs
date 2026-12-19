@@ -63,7 +63,7 @@ pub fn execute(repo: &RepoHandle, decision: &Decision, dry_run: bool) -> Result<
     Ok(())
 }
 
-/// Delete `targets` (repo-relative; a trailing `/` is a whole folder) under `workdir`, then every
+/// Delete `targets` (repo-relative files and folders) under `workdir`, then every
 /// folder that left empty, up to `workdir` itself.
 pub(crate) fn delete_targets<'a>(
     workdir: &Path,
@@ -71,7 +71,7 @@ pub(crate) fn delete_targets<'a>(
 ) -> Result<()> {
     for target in targets {
         let abs = workdir.join(target);
-        if target.ends_with('/') {
+        if abs.is_dir() {
             std::fs::remove_dir_all(&abs)?;
         } else {
             std::fs::remove_file(&abs)?;

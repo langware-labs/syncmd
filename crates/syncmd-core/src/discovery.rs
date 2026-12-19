@@ -95,6 +95,11 @@ pub fn delete_targets(
     out
 }
 
+/// Whether `file` is one of [`delete_targets`]' `target`s, or inside one that is a folder.
+pub fn in_target(target: &str, file: &str) -> bool {
+    file == target || (target.ends_with('/') && file.starts_with(target))
+}
+
 /// Sources of `catalog` that have files in the repo but are not in `enabled`.
 ///
 /// A source is reported when one of its sync targets exists (`unsynced_copy`), or — on a
