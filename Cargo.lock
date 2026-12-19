@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "syncmd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1974,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "syncmd-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gix",
  "globset",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "syncmd-py"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pyo3",
  "pythonize",

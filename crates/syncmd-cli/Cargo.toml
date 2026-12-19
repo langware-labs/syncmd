@@ -11,7 +11,7 @@ name = "syncmd"
 path = "src/main.rs"
 
 [dependencies]
-syncmd-core = { version = "0.2.0", path = "../syncmd-core" }
+syncmd-core = { version = "0.3.0", path = "../syncmd-core" }
 clap.workspace = true
 serde_json.workspace = true
 owo-colors = { version = "4.3.0", features = ["supports-colors"] }

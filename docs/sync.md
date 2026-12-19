@@ -116,6 +116,9 @@ Registry properties:
   (edited by `syncmd source add|remove`), else `claude` + `agents`. A source that is
   not enabled but has files in the repo is listed in the report's `unconfigured`
   field and printed as a warning with the command that adds it.
+  `syncmd source delete <name>` deletes that source's files instead: each sync target of
+  it that exists (a skill or a spec as its whole folder) and the folders left empty. It
+  refuses a file git cannot bring back (untracked or uncommitted) unless `--force`.
 
 ## 4. CLI / API contract
 

@@ -14,7 +14,7 @@ use crate::id::{mint_id, mint_mount_id};
 use crate::model::{
     Asset, AssetMount, AssetType, Baseline, MountState, Oid, Presence, Recency, Strategy, Transform,
 };
-use crate::registry::{Registry, Rule};
+use crate::registry::{Layout, Registry, Rule};
 
 /// A discovered group: the logical asset, its per-mount state, the baseline, and the strategy.
 #[derive(Debug, Clone)]
@@ -63,6 +63,32 @@ pub fn present_targets(
         for (harness, path) in members {
             if files.contains(&path) {
                 out.entry(harness).or_default().push(path);
+            }
+        }
+    }
+    out
+}
+
+/// What deleting `sources` removes: each of their sync targets that exists, as a repo-relative
+/// path. A target of a folder rule (a skill, a spec) is its whole folder, written with a
+/// trailing `/`. A path another source also mounts is left out.
+pub fn delete_targets(
+    catalog: &Registry,
+    files: &BTreeSet<String>,
+    sources: &[String],
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for rule in &catalog.rules {
+        for (_, members) in expand_rule(rule, files) {
+            for (harness, path) in &members {
+                let shared = members.iter().any(|(h, p)| p == path && !sources.contains(h));
+                if !sources.contains(harness) || shared || !files.contains(path) {
+                    continue;
+                }
+                match (rule.layout, path.rsplit_once('/')) {
+                    (Layout::Folder, Some((folder, _))) => out.insert(format!("{folder}/")),
+                    _ => out.insert(path.clone()),
+                };
             }
         }
     }

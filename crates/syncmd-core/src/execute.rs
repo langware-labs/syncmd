@@ -63,6 +63,28 @@ pub fn execute(repo: &RepoHandle, decision: &Decision, dry_run: bool) -> Result<
     Ok(())
 }
 
+/// Delete `targets` (repo-relative; a trailing `/` is a whole folder) under `workdir`, then every
+/// folder that left empty, up to `workdir` itself.
+pub(crate) fn delete_targets<'a>(
+    workdir: &Path,
+    targets: impl IntoIterator<Item = &'a String>,
+) -> Result<()> {
+    for target in targets {
+        let abs = workdir.join(target);
+        if target.ends_with('/') {
+            std::fs::remove_dir_all(&abs)?;
+        } else {
+            std::fs::remove_file(&abs)?;
+        }
+        let mut parent = abs.parent();
+        // `remove_dir` refuses a folder that still holds something: that is where it stops.
+        while let Some(dir) = parent.filter(|d| *d != workdir && std::fs::remove_dir(d).is_ok()) {
+            parent = dir.parent();
+        }
+    }
+    Ok(())
+}
+
 /// Copy an existing file to `<path>.syncmd.bak` before it is overwritten/removed. No-op if the
 /// file does not exist.
 fn backup(path: &Path) -> Result<()> {

@@ -21,6 +21,13 @@ pub enum Error {
     #[error("unresolved conflict in {count} group(s)")]
     Conflict { count: usize },
 
+    /// `source delete` found files git cannot bring back. Nothing was deleted. Exit 1.
+    #[error(
+        "{} file(s) are untracked or have uncommitted changes, nothing was deleted \
+         (commit them, or pass --force): {}", .0.len(), .0.join(", ")
+    )]
+    Uncommitted(Vec<String>),
+
     /// Filesystem error. Exit 3.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
@@ -35,7 +42,7 @@ impl Error {
     pub fn exit_code(&self) -> i32 {
         match self {
             Error::NotARepo(_) | Error::BadPath(_) | Error::BadConfig(_) => 2,
-            Error::Conflict { .. } => 1,
+            Error::Conflict { .. } | Error::Uncommitted(_) => 1,
             Error::Io(_) | Error::Git(_) => 3,
         }
     }

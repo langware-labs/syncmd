@@ -42,6 +42,7 @@ off until you add them:
 syncmd source list                 # every known source: synced here or not, files found
 syncmd source add cursor gemini    # saved as  sources = [...]  in syncmd.toml
 syncmd source remove cursor        # stops syncing it; its files stay on disk
+syncmd source delete aider         # deletes its files from the repo (and stops syncing it)
 syncmd sync --sources=all          # override for one run (`--formats` is the older name)
 ```
 

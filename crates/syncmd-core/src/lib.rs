@@ -157,6 +157,58 @@ pub fn remove_sources(path: &Path, names: &[String]) -> Result<Vec<String>> {
     registry::edit_sources(&repo_root(path)?, names, false)
 }
 
+/// What [`delete_sources`] did.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SourceDelete {
+    #[serde(rename = "type")]
+    pub type_: &'static str,
+    pub root: String,
+    /// The deleted files and folders (a folder ends with `/`), repo-relative.
+    pub deleted: Vec<String>,
+    /// The sources the repo syncs now.
+    pub sources: Vec<String>,
+}
+
+/// Delete the files of `names` from the repository containing `path`: every sync target of
+/// theirs that exists (a skill or a spec is its whole folder), and the folders that leaves
+/// empty. A deleted source that was synced is also taken off the list in `syncmd.toml`.
+///
+/// Git is the backup, so a file it cannot bring back (untracked, or with uncommitted changes)
+/// stops the whole call with [`Error::Uncommitted`] before anything is deleted, unless `force`.
+pub fn delete_sources(path: &Path, names: &[String], force: bool) -> Result<SourceDelete> {
+    let git = git::gix_backend::GixBackend::new();
+    let repo = open_repo(&git, path)?;
+    let catalog = registry::Registry::load(&repo.workdir)?;
+    let names = catalog.validate_sources(names)?;
+    let files = discovery::list_repo_files(&repo.workdir);
+    let targets = discovery::delete_targets(&catalog, &files, &names);
+
+    if !force {
+        let mut lost = Vec::new();
+        for file in &files {
+            let inside = |t: &String| file == t || (t.ends_with('/') && file.starts_with(t.as_str()));
+            if targets.iter().any(inside) && git.is_dirty(&repo, file)? {
+                lost.push(file.clone());
+            }
+        }
+        if !lost.is_empty() {
+            return Err(Error::Uncommitted(lost));
+        }
+    }
+    execute::delete_targets(&repo.workdir, &targets)?;
+
+    let mut sources = catalog.enabled_sources(None)?;
+    if names.iter().any(|n| sources.contains(n)) {
+        sources = registry::edit_sources(&repo.workdir, &names, false)?;
+    }
+    Ok(SourceDelete {
+        type_: "source_delete",
+        root: repo.workdir.to_string_lossy().to_string(),
+        deleted: targets.into_iter().collect(),
+        sources,
+    })
+}
+
 /// One known source: whether this repo syncs it, where it mounts, and which of its sync
 /// targets exist.
 #[derive(Debug, Clone, PartialEq, Eq)]

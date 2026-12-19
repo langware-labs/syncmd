@@ -197,3 +197,74 @@ mounts = [
     assert!(dir.path().join("AGENTS.md").exists());
     assert!(!dir.path().join(".cursorrules").exists());
 }
+
+/// The repo `source delete` is tried on: two synced sources, and stale copies for three more.
+fn repo_with_stale_copies() -> TempDir {
+    let dir = repo();
+    for file in ["CLAUDE.md", "AGENTS.md"] {
+        write(&dir, file, "rules\n");
+    }
+    write(&dir, "CONVENTIONS.md", "old\n");
+    write(&dir, ".amazonq/rules/project.md", "old\n");
+    write(&dir, ".github/skills/dev/SKILL.md", "old\n");
+    write(&dir, ".github/skills/dev/modes/plan.md", "more\n");
+    write(&dir, ".github/workflows/ci.yml", "on: push\n");
+    commit(&dir, "init");
+    dir
+}
+
+#[test]
+fn source_delete_deletes_the_files_and_nothing_else() {
+    let dir = repo_with_stale_copies();
+    let has = |rel: &str| dir.path().join(rel).exists();
+
+    syncmd(&dir, &["source", "delete", "aider", "amazonq", "github", "--json"])
+        .success()
+        .stdout(
+            predicate::str::contains("\"CONVENTIONS.md\"")
+                .and(predicate::str::contains("\".amazonq/rules/project.md\""))
+                .and(predicate::str::contains("\".github/skills/dev/\"")),
+        );
+
+    // A skill goes as a whole folder; folders left empty go too, others stay.
+    assert!(!has("CONVENTIONS.md") && !has(".amazonq") && !has(".github/skills"));
+    assert!(has(".github/workflows/ci.yml") && has("CLAUDE.md") && has("AGENTS.md"));
+    // These sources were never synced: there is no list to take them off.
+    assert!(!has("syncmd.toml"));
+    syncmd(&dir, &["plan", "."])
+        .success()
+        .stdout(predicate::str::contains("warning").not());
+
+    syncmd(&dir, &["source", "delete", "aider"])
+        .success()
+        .stdout(predicate::str::contains("Nothing to delete"));
+}
+
+#[test]
+fn source_delete_refuses_files_git_cannot_bring_back() {
+    let dir = repo_with_stale_copies();
+    write(&dir, ".github/skills/dev/modes/plan.md", "edited\n");
+
+    syncmd(&dir, &["source", "delete", "aider", "github"])
+        .code(1)
+        .stderr(predicate::str::contains(".github/skills/dev/modes/plan.md"));
+    assert!(dir.path().join("CONVENTIONS.md").exists(), "nothing is deleted on a refusal");
+
+    syncmd(&dir, &["source", "delete", "aider", "github", "--force"]).success();
+    assert!(!dir.path().join("CONVENTIONS.md").exists());
+    assert!(!dir.path().join(".github/skills").exists());
+}
+
+#[test]
+fn source_delete_takes_a_synced_source_off_the_list() {
+    let dir = repo_with_stale_copies();
+    syncmd(&dir, &["source", "add", "aider"]).success();
+    commit(&dir, "sync aider");
+
+    syncmd(&dir, &["source", "delete", "aider"]).success();
+    assert!(!dir.path().join("CONVENTIONS.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("syncmd.toml")).unwrap(),
+        "sources = [\"claude\", \"agents\"]\n"
+    );
+}

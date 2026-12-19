@@ -62,7 +62,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// List, add or remove the sources this repo syncs (saved in syncmd.toml).
+    /// List, add, remove or delete the sources this repo syncs (saved in syncmd.toml).
     Source {
         #[command(subcommand)]
         cmd: SourceCmd,
@@ -86,13 +86,26 @@ enum SourceCmd {
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
-    /// Stop syncing these sources. Their files stay on disk.
+    /// Stop syncing these sources. Their files stay on disk (`delete` deletes them).
     Remove {
         #[arg(required = true)]
         names: Vec<String>,
         /// A path inside the repository.
         #[arg(long, default_value = ".")]
         path: PathBuf,
+    },
+    /// Delete these sources' files from the repository, and stop syncing them.
+    Delete {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// A path inside the repository.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// Also delete files git cannot bring back: untracked, or with uncommitted changes.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -157,6 +170,9 @@ fn main() -> ExitCode {
                 SourceCmd::List { path } => print_sources(&path),
                 SourceCmd::Add { names, path } => edit_sources(&path, &names, true),
                 SourceCmd::Remove { names, path } => edit_sources(&path, &names, false),
+                SourceCmd::Delete { names, path, force, json } => {
+                    delete_sources(&path, &names, force, json)
+                }
             })
         }
     };
@@ -208,7 +224,7 @@ fn print_sources(path: &std::path::Path) -> Result<(), Error> {
     }
     println!(
         "\n{}",
-        "Change the list with `syncmd source add|remove <name>`; override one run with --sources=<a,b>."
+        "Change the list with `syncmd source add|remove|delete <name>`; override one run with --sources=<a,b>."
             .if_supports_color(Stdout, |t| t.dimmed())
     );
     Ok(())
@@ -224,6 +240,26 @@ fn edit_sources(path: &std::path::Path, names: &[String], add: bool) -> Result<(
     println!("syncmd.toml: sources = [{}]", sources.join(", "));
     if !add {
         println!("Files already written for the removed sources are left on disk.");
+    }
+    Ok(())
+}
+
+/// `source delete`: delete the sources' files and print what went.
+fn delete_sources(
+    path: &std::path::Path,
+    names: &[String],
+    force: bool,
+    json: bool,
+) -> Result<(), Error> {
+    let done = syncmd_core::delete_sources(path, names, force)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&done).unwrap());
+    } else if done.deleted.is_empty() {
+        println!("Nothing to delete: these sources have no sync target in the repository.");
+    } else {
+        for path in &done.deleted {
+            println!("deleted  {path}");
+        }
     }
     Ok(())
 }
@@ -315,6 +351,7 @@ fn print_unconfigured(report: &SyncReport) {
     }
     let names: Vec<&str> = report.unconfigured.iter().map(|u| u.source.as_str()).collect();
     println!("  add them:  syncmd source add {}", names.join(" "));
+    println!("  or delete their files:  syncmd source delete <name>");
 }
 
 fn colored_status(s: GroupStatus) -> String {
