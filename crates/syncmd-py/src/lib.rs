@@ -18,7 +18,7 @@ fn to_pyerr(e: Error) -> PyErr {
         Error::NotARepo(_) | Error::BadPath(_) | Error::BadConfig(_) => {
             PyValueError::new_err(e.to_string())
         }
-        Error::Conflict { .. } => PyRuntimeError::new_err(e.to_string()),
+        Error::Conflict { .. } | Error::Uncommitted(_) => PyRuntimeError::new_err(e.to_string()),
         Error::Io(_) | Error::Git(_) => PyOSError::new_err(e.to_string()),
     }
 }
